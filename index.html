@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>BLOCK BLAST MOBILE</title>
+    <style>
+        body { background: #121212; color: #fff; font-family: sans-serif; text-align: center; margin: 0; touch-action: none; user-select: none; overflow: hidden; }
+        #top-bar { display: flex; justify-content: space-around; padding: 15px; font-size: 18px; color: gold; font-weight: bold; align-items: center; background: #1a1a1a; }
+        #game-board { display: grid; grid-template-columns: repeat(8, 11vw); grid-template-rows: repeat(8, 11vw); gap: 2px; margin: 10px auto; border: 3px solid #666; width: fit-content; background: #222; position: relative; }
+        .cell { width: 11vw; height: 11vw; background: #1a1a1a; transition: background 0.1s; }
+        .preview { border: 2px dashed #fff !important; opacity: 0.5; }
+        #pieces-container { display: flex; justify-content: center; gap: 15px; margin-top: 20px; height: 120px; }
+        .piece-box { display: grid; gap: 0; background: transparent; transform: scale(0.9); }
+        .mini-cell { width: 7vw; height: 7vw; border: 0.5px solid rgba(0,0,0,0.2); }
+        #overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.95); z-index: 1000; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+        button { padding: 15px 30px; font-size: 20px; cursor: pointer; background: gold; border: none; border-radius: 10px; font-weight: bold; margin: 10px; width: 220px; }
+        #menu-btn { padding: 8px 12px; font-size: 14px; background: #444; color: white; border-radius: 5px; width: auto; }
+    </style>
+</head>
+<body>
+
+    <div id="overlay">
+        <h1 id="overlay-title">BLOCK BLAST</h1>
+        <div id="high-score-text" style="color:gold; margin-bottom:10px;">Рекорд: 0</div>
+        <div id="menu-buttons">
+            <button onclick="checkAndStart('normal')">Normal</button>
+            <button onclick="checkAndStart('pro')">Pro</button>
+        </div>
+    </div>
+
+    <div id="top-bar">
+        <div>🏆 <span id="high-score-display">0</span></div>
+        <div id="timer-display" style="display:none; color: #ff4444;">05:00</div>
+        <div>⭐ <span id="score-display">0</span></div>
+        <button id="menu-btn" onclick="saveAndGoToMenu()">МЕНЮ</button>
+    </div>
+
+    <div id="game-board"></div>
+    <div id="pieces-container"></div>
+
+<script>
+    const SHAPES = [[[1]], [[1,1]], [[1,1,1]], [[1,1,1,1]], [[1,1],[1,1]], [[1,1,1],[0,1,0]], [[1,1,1],[1,1,1],[1,1,1]]];
+    const COLORS = ['#FF5733', '#33FF57', '#3357FF', '#FF33A8', '#F39C12', '#9B59B6'];
+    
+    let gameMode = 'normal', timeLeft = 300, timerInterval, score = 0, savedData = null;
+    let grid = Array(8).fill().map(() => Array(8).fill(0));
+    let gridColors = Array(8).fill().map(() => Array(8).fill(null));
+    let hand = [null, null, null], draggedIdx = null;
+    let highScore = localStorage.getItem('blockBlastHighScore') || 0;
+
+    document.getElementById('high-score-display').innerText = highScore;
+    document.getElementById('high-score-text').innerText = "Рекорд: " + highScore;
+
+    // Создание поля
+    const board = document.getElementById('game-board');
+    for(let y=0; y<8; y++) for(let x=0; x<8; x++) {
+        const c = document.createElement('div');
+        c.className = 'cell'; c.dataset.x = x; c.dataset.y = y;
+        board.appendChild(c);
+    }
+
+    // ТАЧ-ЛОГИКА
+    document.addEventListener('touchstart', (e) => {
+        const box = e.target.closest('.piece-box');
+        if (box) draggedIdx = parseInt(box.dataset.idx);
+    });
+
+    document.addEventListener('touchmove', (e) => {
+        if (draggedIdx === null) return;
+        e.preventDefault();
+        const touch = e.touches[0];
+        const elem = document.elementFromPoint(touch.clientX, touch.clientY);
+        
+        clearShadows();
+        if (elem && elem.classList.contains('cell')) {
+            const tx = parseInt(elem.dataset.x);
+            const ty = parseInt(elem.dataset.y);
+            showShadow(tx, ty);
+        }
+    }, {passive: false});
+
+    document.addEventListener('touchend', (e) => {
+        if (draggedIdx === null) return;
+        const touch = e.changedTouches[0];
+        const elem = document.elementFromPoint(touch.clientX, touch.clientY);
+        
+        if (elem && elem.classList.contains('cell')) {
+            placePiece(parseInt(elem.dataset.x), parseInt(elem.dataset.y));
+        }
+        
+        draggedIdx = null;
+        clearShadows();
+    });
+
+    function showShadow(tx, ty) {
+        const piece = hand[draggedIdx];
+        if(!piece) return;
+        piece.shape.forEach((row, y) => row.forEach((val, x) => {
+            if (val && ty+y < 8 && tx+x < 8) {
+                const cell = document.querySelector(`[data-x="${tx+x}"][data-y="${ty+y}"]`);
+                if (cell) cell.classList.add('preview');
+            }
+        }));
+    }
+
+    function clearShadows() {
+        document.querySelectorAll('.cell').forEach(c => c.classList.remove('preview'));
+    }
+
+    function placePiece(tx, ty) {
+        const piece = hand[draggedIdx];
+        // Проверка: влезет ли?
+        for(let y=0; y<piece.shape.length; y++) {
+            for(let x=0; x<piece.shape[0].length; x++) {
+                if(piece.shape[y][x]) {
+                    if(ty+y >= 8 || tx+x >= 8 || grid[ty+y][tx+x]) return;
+                }
+            }
+        }
+        // Ставим
+        piece.shape.forEach((row, y) => row.forEach((val, x) => {
+            if(val) {
+                grid[ty+y][tx+x] = 1;
+                gridColors[ty+y][tx+x] = piece.color;
+            }
+        }));
+        hand[draggedIdx] = null;
+        score += 10;
+        checkLines();
+        if (hand.every(p => p === null)) generateHand();
+        renderBoard();
+        renderHand();
+    }
+
+    function checkLines() {
+        let linesCleared = 0;
+        // Горизонтали
+        for(let y=0; y<8; y++) {
+            if(grid[y].every(c => c === 1)) {
+                grid[y].fill(0); gridColors[y].fill(null); linesCleared++;
+            }
+        }
+        // Вертикали
+        for(let x=0; x<8; x++) {
+            let full = true;
+            for(let y=0; y<8; y++) if(!grid[y][x]) full = false;
+            if(full) {
+                linesCleared++;
+                for(let y=0; y<8; y++) { grid[y][x] = 0; gridColors[y][x] = null; }
+            }
+        }
+        if(linesCleared > 0) {
+            score += linesCleared * 100;
+            if(score > highScore) {
+                highScore = score;
+                localStorage.setItem('blockBlastHighScore', highScore);
+                document.getElementById('high-score-display').innerText = highScore;
+            }
+        }
+        document.getElementById('score-display').innerText = score;
+    }
+
+    function generateHand() {
+        for(let i=0; i<3; i++) {
+            hand[i] = {
+                shape: SHAPES[Math.floor(Math.random()*SHAPES.length)],
+                color: COLORS[Math.floor(Math.random()*COLORS.length)]
+            };
+        }
+    }
+
+    function renderBoard() {
+        for(let y=0; y<8; y++) for(let x=0; x<8; x++) {
+            const cell = document.querySelector(`[data-x="${x}"][data-y="${y}"]`);
+            cell.style.backgroundColor = gridColors[y][x] || '#1a1a1a';
+        }
+    }
+
+    function renderHand() {
+        const cont = document.getElementById('pieces-container');
+        cont.innerHTML = '';
+        hand.forEach((p, i) => {
+            const box = document.createElement('div');
+            box.className = 'piece-box';
+            box.dataset.idx = i;
+            if(p) {
+                box.style.gridTemplateColumns = `repeat(${p.shape[0].length}, 7vw)`;
+                p.shape.forEach(row => row.forEach(val => {
+                    const c = document.createElement('div');
+                    c.className = 'mini-cell';
+                    if(val) c.style.backgroundColor = p.color;
+                    box.appendChild(c);
+                }));
+            }
+            cont.appendChild(box);
+        });
+    }
+
+    function updateTimer() {
+        timeLeft--;
+        let m = Math.floor(timeLeft/60).toString().padStart(2, '0');
+        let s = (timeLeft%60).toString().padStart(2, '0');
+        document.getElementById('timer-display').innerText = `${m}:${s}`;
+        if(timeLeft <= 0) {
+            clearInterval(timerInterval);
+            alert("Время вышло! Игра окончена.");
+            saveAndGoToMenu();
+        }
+    }
+
+    function startGame(mode, isNew) {
+        gameMode = mode;
+        if(isNew) {
+            score = 0; timeLeft = 300;
+            grid = Array(8).fill().map(() => Array(8).fill(0));
+            gridColors = Array(8).fill().map(() => Array(8).fill(null));
+            generateHand();
+        }
+        document.getElementById('score-display').innerText = score;
+        document.getElementById('timer-display').style.display = (mode === 'pro') ? 'block' : 'none';
+        if(mode === 'pro') {
+            clearInterval(timerInterval);
+            timerInterval = setInterval(updateTimer, 1000);
+        }
+        renderBoard(); renderHand();
+        document.getElementById('overlay').style.display = 'none';
+    }
+
+    function checkAndStart(mode) {
+        if(savedData && savedData.mode === mode) {
+            document.getElementById('menu-buttons').innerHTML = `
+                <button onclick="continueGame()">Продолжить</button>
+                <button onclick="startGame('${mode}', true)">Новая игра</button>`;
+        } else {
+            startGame(mode, true);
+        }
+    }
+
+    function continueGame() {
+        grid = savedData.grid; gridColors = savedData.gridColors;
+        score = savedData.score; timeLeft = savedData.timeLeft; hand = savedData.hand;
+        startGame(savedData.mode, false);
+    }
+
+    function saveAndGoToMenu() {
+        clearInterval(timerInterval);
+        savedData = { mode: gameMode, grid: JSON.parse(JSON.stringify(grid)), gridColors: JSON.parse(JSON.stringify(gridColors)), score, timeLeft, hand: JSON.parse(JSON.stringify(hand)) };
+        document.getElementById('overlay-title').innerText = "МЕНЮ";
+        document.getElementById('menu-buttons').innerHTML = `
+            <button onclick="checkAndStart('normal')">Normal</button>
+            <button onclick="checkAndStart('pro')">Pro</button>`;
+        document.getElementById('overlay').style.display = 'flex';
+    }
+</script>
+</body>
+</html>
